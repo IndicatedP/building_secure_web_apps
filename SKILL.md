@@ -1,6 +1,6 @@
 ---
 name: building-secure-web-apps
-description: Use when building or changing a web app with a browser-reachable backend (Supabase, Postgres with RLS, PostgREST, Firebase, Vercel or Next.js API routes). This includes creating tables, RLS policies, RPC or SECURITY DEFINER functions, API routes, login, invite or password-reset flows, roles, deactivation, file uploads or storage buckets, share links, admin pages, offline caches, localStorage, sending user text to email or LLM prompts, and preparing to deploy or ship.
+description: Use when building or changing a web app with a browser-reachable backend (Supabase, Postgres with RLS, PostgREST, Vercel or Next.js API routes). This includes creating tables, RLS policies, RPC or SECURITY DEFINER functions, API routes, login, invite or password-reset flows, roles, deactivation, file uploads or storage buckets, share links, admin pages, offline caches, localStorage, sending user text to email or LLM prompts, and preparing to deploy or ship.
 ---
 
 # Building secure web apps
