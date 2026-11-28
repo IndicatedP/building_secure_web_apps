@@ -58,16 +58,21 @@ grant insert (course_id, body) on public.posts to authenticated; -- author_id an
 grant update (body) on public.posts to authenticated;           -- column-level: nothing else is writable
 grant delete on public.posts to authenticated;
 
--- Shared helper: an active user enrolled in the course. A deactivated user fails this check.
+-- Shared helper, defined ONCE (in the project's first migration) and used by every table's
+-- restrictive policy, so the active-user check can't drift between policies.
+create or replace function public.is_active_user()
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.profiles where id = auth.uid() and deactivated_at is null);
+$$;
+revoke execute on function public.is_active_user() from public, anon;
+grant  execute on function public.is_active_user() to authenticated;
+
+-- Relationship helper: the caller is enrolled in the course. It reuses is_active_user().
 create or replace function public.is_active_enrolled(p_course uuid)
 returns boolean language sql stable security definer set search_path = '' as $$
-  select exists (
-    select 1
-    from public.enrolments e
-    join public.profiles p on p.id = e.user_id
-    where e.user_id = auth.uid()
-      and e.course_id = p_course
-      and p.deactivated_at is null
+  select public.is_active_user() and exists (
+    select 1 from public.enrolments e
+    where e.user_id = auth.uid() and e.course_id = p_course
   );
 $$;
 revoke execute on function public.is_active_enrolled(uuid) from public, anon;
@@ -86,8 +91,7 @@ create policy posts_delete on public.posts for delete to authenticated
 -- Active-user gate for EVERY operation, including update and delete, which don't call
 -- is_active_enrolled. Restrictive policies are ANDed with the permissive ones above.
 create policy posts_active_only on public.posts as restrictive for all to authenticated
-  using (exists (select 1 from public.profiles where id = auth.uid() and deactivated_at is null))
-  with check (exists (select 1 from public.profiles where id = auth.uid() and deactivated_at is null));
+  using (public.is_active_user()) with check (public.is_active_user());
 
 -- Child rows such as reactions check access through the parent. They must not be open on their own.
 -- using (exists (select 1 from public.posts p where p.id = post_id and public.is_active_enrolled(p.course_id)))
@@ -125,6 +129,21 @@ create trigger posts_rate_limit before insert on public.posts
 
 If a route writes with the service-role client, `auth.uid()` is null there and RLS is bypassed. In that case the route must verify the user with `supabase.auth.getUser()` and pass that id itself. Any function that takes a user id as a parameter is granted to `service_role` only. Never grant such a function to `anon` or `authenticated`.
 
+## Views
+
+A view runs with its owner's privileges unless it is created with `security_invoker` (Postgres 15+). Migrations are owned by `postgres`, which bypasses RLS, so a plain view returns every row to whoever can select from it.
+
+```sql
+create view public.my_posts with (security_invoker = true) as
+  select id, course_id, body, created_at from public.posts where author_id = auth.uid();
+revoke all on public.my_posts from anon, authenticated;
+grant select on public.my_posts to authenticated;
+```
+
+## Roles never come from user_metadata
+
+`auth.users.raw_user_meta_data` (`user_metadata` in the JWT and in supabase-js) is writable by the user through `supabase.auth.updateUser({ data: { role: 'admin' } })`. Read roles from a table that clients can't write, such as `profiles.role` with no update grant on that column, or a `user_roles` table. `app_metadata` is admin-only, so it's acceptable too. Never check `auth.jwt() -> 'user_metadata'` in a policy or route.
+
 ## Secret columns
 
 RLS filters rows. It never hides columns. When a row is readable but one column is secret (answer explanations, `is_correct`, key-safe codes, internal notes), choose one of these:
@@ -138,7 +157,7 @@ A policy such as `using (id = auth.uid())` lets the user rewrite every column in
 
 ## Deactivation and logout
 
-Access tokens stay valid until they expire (default 1 hour), even after logout or deactivation. App routes that call `getUser()` re-check the user on every request, but PostgREST trusts the JWT alone. So every role or membership helper used in policies must include `deactivated_at is null`. Every user-facing table also gets a restrictive active-only policy, like `posts_active_only` in the example above.
+Access tokens stay valid until they expire (default 1 hour), even after logout or deactivation. App routes that call `getUser()` re-check the user on every request, but PostgREST trusts the JWT alone. So every role or membership helper used in policies must include `deactivated_at is null`. Every user-facing table also gets a restrictive active-only policy that calls the shared `is_active_user()` helper, like `posts_active_only` in the example above.
 
 ## Storage buckets
 

@@ -63,7 +63,16 @@ where n.nspname = 'public' and p.prosecdef
   and not exists (select 1 from unnest(coalesce(p.proconfig, '{}'::text[])) cfg where cfg like 'search_path=%')
 
 union all
--- 8. Storage buckets with no server-side size or type limit
+-- 8. Views clients can select from that run as their owner (bypassing RLS)
+select 'view without security_invoker', c.relname, null
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'public' and c.relkind = 'v'
+  and (has_table_privilege('anon', c.oid, 'SELECT') or has_table_privilege('authenticated', c.oid, 'SELECT'))
+  and not exists (select 1 from unnest(coalesce(c.reloptions, '{}'::text[])) o
+                  where lower(o) in ('security_invoker=true', 'security_invoker=on', 'security_invoker=1', 'security_invoker=yes'))
+
+union all
+-- 9. Storage buckets with no server-side size or type limit
 select 'bucket without limits', b.id, case when b.public then 'public bucket' else null end
 from storage.buckets b
 where b.file_size_limit is null or b.allowed_mime_types is null
